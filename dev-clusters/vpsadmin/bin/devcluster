@@ -595,6 +595,13 @@ webui_enabled() {
   jq -e '.newWebui.enable == true' "$cfg" >/dev/null
 }
 
+webui_credentials_delivery() {
+  local mode
+  mode="$(jq -er '.newWebui // {} | if has("credentialsDelivery") then .credentialsDelivery else "mount" end | select(. == "mount" or . == "ssh")' \
+    "$(config_json_for_slug "$1")")" || die "newWebui.credentialsDelivery must be mount or ssh"
+  printf '%s\n' "$mode"
+}
+
 validate_webui_domain() {
   jq -e '
     . as $cfg | .domains.newadmin as $domain |
@@ -677,14 +684,38 @@ build_config_with_credentials() {
     context="$(maintenance_state "$slug" build-context "$operation")" || return
   fi
 
+  local delivery
+  delivery="$(webui_credentials_delivery "$slug")" || return
   if webui_enabled "$slug"; then
     [ "$network" = bridge ] || die "React WebUI requires bridge networking; disable newWebui.enable for local mode"
     validate_webui_domain "$slug"
+    if [ "$delivery" = ssh ] && [ "$operation" = boot ] && [[ -z "$context" || "$context" = null ]]; then
+      die "SSH React credentials require an existing services guest; first start disabled, then update services"
+    fi
   fi
   select_vpsadminos_source "$slug" || return
   ensure_shared_credentials "$slug" || return
   ensure_webui_credentials "$slug" || return
   build_config "$slug" "$topology" "$network" "$context" "$operation"
+}
+
+deliver_webui_credentials() {
+  local slug="$1" cfg="$2" host="$3" opts="$4" mode receiver bundle
+  webui_enabled "$slug" || return 0
+  mode="$(webui_credentials_delivery "$slug")" || return
+  [ "$mode" = ssh ] || return 0
+  [ "$(jq -r '.labels.webuiCredentialsDelivery // empty' "$cfg")" = ssh ] \
+    || die "selected provider does not support SSH React credential delivery"
+  receiver="$(jq -er '.labels.webuiCredentialsReceiver | select(type == "string")' "$cfg")" || return
+  [[ "$receiver" =~ ^/nix/store/[a-z0-9]{32}-[a-zA-Z0-9.+_-]+/bin/vpsadmin-devcluster-webui-credentials$ ]] \
+    || die "invalid selected React credential receiver"
+  validate_webui_credentials "$slug" || return
+  bundle="$(webui_credentials_dir "$slug")"
+  # The candidate closure already contains this receiver. Its finite payload is
+  # private stdin only; preserve the host bundle and pending update on failure.
+  # shellcheck disable=SC2086
+  cat "$bundle/oauth-client-id" "$bundle/oauth-client-secret" "$bundle/session-secret" | \
+    ssh $opts "root@$host" "$receiver"
 }
 
 slug_vpsadmin_path() {
@@ -1502,6 +1533,9 @@ update_cluster() {
     root_applied_source "$slug" "$cfg" "$machine" || return
     printf 'Updating %s (%s) to %s\n' "$machine" "$host" "$toplevel"
     NIX_SSHOPTS="$opts" nix copy --to "ssh://root@$host" "$toplevel" || return
+    if [ "$machine" = services ]; then
+      deliver_webui_credentials "$slug" "$cfg" "$host" "$opts" || return
+    fi
     # shellcheck disable=SC2086
     ssh $opts "root@$host" "$toplevel/bin/switch-to-configuration" switch || return
 
@@ -1843,6 +1877,7 @@ maintenance_copy_only() {
   host="$(machine_host "$slug" services)" || return
   opts="$(ssh_opts "$slug" services)" || return
   NIX_SSHOPTS="$opts" nix copy --to "ssh://root@$host" "$top" || return
+  deliver_webui_credentials "$slug" "$config" "$host" "$opts" || return
   maintenance_remote "$slug" "set -euo pipefail; test -x '$top/init'; nix-store --query --requisites '$top' | xargs -r nix-store --check-validity; nix-store --add-root '/nix/var/nix/gcroots/vpsadmin-devcluster-maintenance-$slug' --indirect --realise '$top' >/dev/null" || return
   maintenance_check_hold "$slug" || return
   read -r -a after <<<"$(maintenance_identity "$slug")" || return

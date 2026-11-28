@@ -59,6 +59,6 @@ class DevclusterStorageProfileTest < Minitest::Test
     source = File.read(File.expand_path('../dev-clusters/vpsadmin/nix/test.nix', __dir__))
     assert_includes(source, 'return DevClusters::VpsAdminStorageProfile.instance.preserve_namespace!(user)')
     assert_includes(source, 'return DevClusters::VpsAdminStorageProfile.instance.preserve_seed_resources!')
-    assert_includes(source, 'labels = webuiSourceLabels // storageProfile.preservingSeedMarker;')
+    assert_includes(source, 'webuiSourceLabels // storageProfile.preservingSeedMarker')
   end
 end

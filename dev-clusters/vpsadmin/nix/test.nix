@@ -62,6 +62,21 @@ let
       newWebuiConfig.enable or false
     else
       throw "newWebui.enable must be a boolean";
+  webuiCredentialsDelivery =
+    if
+      builtins.elem (newWebuiConfig.credentialsDelivery or "mount") [
+        "mount"
+        "ssh"
+      ]
+    then
+      newWebuiConfig.credentialsDelivery or "mount"
+    else
+      throw "newWebui.credentialsDelivery must be mount or ssh";
+  webuiCredentialsMounted = newWebuiEnabled && webuiCredentialsDelivery == "mount";
+  webuiGuestCredentials = "/var/lib/vpsadmin-devcluster-webui-credentials";
+  webuiCredentialsReceiver = pkgs.writeShellScriptBin "vpsadmin-devcluster-webui-credentials" ''
+    exec ${pkgs.ruby}/bin/ruby ${../lib/webui_credentials.rb} "$@"
+  '';
   webuiSourceLabels =
     if !newWebuiEnabled then
       { }
@@ -86,6 +101,10 @@ let
         webuiSourceRevision = vpsadminWebuiRevision;
         webuiSourceDirty = if vpsadminWebuiRevisionDirty == "1" then "true" else "false";
         webuiSourceKind = vpsadminWebuiSourceKind;
+        inherit webuiCredentialsDelivery;
+      }
+      // optionalAttrs (webuiCredentialsDelivery == "ssh") {
+        webuiCredentialsReceiver = "${webuiCredentialsReceiver}/bin/vpsadmin-devcluster-webui-credentials";
       };
   validNewWebuiDomain =
     domain:
@@ -377,8 +396,10 @@ let
       throw "incidentPolicyFile must be an absolute pathname or null"
     else if
       !(builtins.pathExists incidentPolicyFile)
-      || ((builtins.readDir (builtins.dirOf incidentPolicyFile)).${builtins.baseNameOf incidentPolicyFile} or null)
-      != "regular"
+      ||
+        ((builtins.readDir (builtins.dirOf incidentPolicyFile)).${builtins.baseNameOf incidentPolicyFile}
+        or null
+        ) != "regular"
     then
       throw "incidentPolicyFile must name a readable regular non-symlink file"
     else
@@ -386,7 +407,12 @@ let
   incidentPolicySnapshot = pkgs.writeText "incident_escalation.rb" incidentPolicyText;
   incidentPolicyConfigDir = pkgs.runCommand "vpsadmin-incident-policy-config" { } ''
     mkdir -p "$out"
-    cp -R ${if storageProfile.enable then storageProfileConfigDir else vpsadmin.outPath + "/tests/configs/vpsadmin/api"}/. "$out/"
+    cp -R ${
+      if storageProfile.enable then
+        storageProfileConfigDir
+      else
+        vpsadmin.outPath + "/tests/configs/vpsadmin/api"
+    }/. "$out/"
     cp --remove-destination ${incidentPolicySnapshot} "$out/incident_escalation.rb"
   '';
   overrideApiConfig = storageProfile.enable || incidentPolicyFile != null;
@@ -1024,7 +1050,7 @@ let
   };
   servicesSharedFileSystems =
     sharedFileSystems
-    // optionalAttrs newWebuiEnabled {
+    // optionalAttrs webuiCredentialsMounted {
       webuiCredentials = webuiCredentialsDir;
     };
 
@@ -1404,7 +1430,7 @@ let
 
       fileSystems =
         sharedMounts
-        // optionalAttrs newWebuiEnabled {
+        // optionalAttrs webuiCredentialsMounted {
           "/mnt/vpsadmin-webui-credentials" = {
             device = "webuiCredentials";
             fsType = "virtiofs";
@@ -1419,6 +1445,7 @@ let
 
       environment.systemPackages =
         lib.optional webEnabled pkgs.xz
+        ++ lib.optional (newWebuiEnabled && webuiCredentialsDelivery == "ssh") webuiCredentialsReceiver
         ++ lib.optionals storageProfile.enable [
           profileProvisionCommand
           profileAcceptanceCommand
@@ -1676,7 +1703,8 @@ let
       systemd.services.vpsadmin-devcluster-webui-credentials = lib.mkIf newWebuiEnabled {
         description = "Prepare React WebUI runtime credentials";
         wantedBy = [ "multi-user.target" ];
-        unitConfig.RequiresMountsFor = "/mnt/vpsadmin-webui-credentials";
+        unitConfig.RequiresMountsFor =
+          if webuiCredentialsMounted then "/mnt/vpsadmin-webui-credentials" else webuiGuestCredentials;
         before = [ "vpsadmin-devcluster-webui-seed.service" ];
         serviceConfig = {
           Type = "oneshot";
@@ -1685,7 +1713,10 @@ let
         };
         script = ''
           set -euo pipefail
-          src=/mnt/vpsadmin-webui-credentials
+          ${lib.optionalString (webuiCredentialsDelivery == "ssh") ''
+            ${webuiCredentialsReceiver}/bin/vpsadmin-devcluster-webui-credentials --check
+          ''}
+          src=${if webuiCredentialsMounted then "/mnt/vpsadmin-webui-credentials" else webuiGuestCredentials}
           dst=${webuiRuntimeCredentials}
           ${pkgs.coreutils}/bin/install -d -m 0700 "$dst"
           for name in oauth-client-id oauth-client-secret session-secret; do
@@ -2077,7 +2108,9 @@ in
   description = ''
     Branch-selected vpsAdmin development cluster for ${slug}.
   '';
-  labels = webuiSourceLabels // storageProfile.preservingSeedMarker;
+  labels = builtins.seq webuiCredentialsDelivery (
+    webuiSourceLabels // storageProfile.preservingSeedMarker
+  );
 
   machines = {
     services = {

@@ -256,7 +256,7 @@ nix shell --inputs-from . nixpkgs#ruby nixpkgs#bash nixpkgs#coreutils \
     unset RUBYOPT
     export GEM_HOME="$(ruby -rrubygems -e "puts Gem.default_dir")"
     export GEM_PATH="$GEM_HOME"
-    for name in maintenance runner commands status store_roots; do
+    for name in maintenance runner commands status store_roots webui_credentials; do
       ruby "test/devcluster_${name}_test.rb"
     done
   '
@@ -671,9 +671,66 @@ secret under
 `.dev-clusters/vpsadmin/clusters/<slug>/webui-credentials/`. It keeps that
 bundle across `stop`, `start` and services updates. An incomplete, malformed or
 unexpected bundle stops the build; the launcher does not replace or rotate it.
-The credentials enter the services VM through a dedicated runtime mount and are
-never copied into Nix source or cluster status. Cluster reset remains a
-separate destructive operation under the normal session rules.
+By default, `newWebui.credentialsDelivery` is `"mount"`. The credentials enter
+the services VM through a dedicated runtime mount and are never copied into
+Nix source or cluster status. Existing enabled clusters keep this delivery
+mode. Cluster reset remains a separate destructive operation under the normal
+session rules.
+
+#### Enabling React on an existing services guest
+
+Adding the credential mount changes the VM layout. Ordinary updates and retained
+starts reject that change, including after a stop. To enable React on an existing
+bridge cluster that has no credential mount, explicitly select SSH delivery:
+
+```json
+{
+  "newWebui": { "enable": true, "credentialsDelivery": "ssh" }
+}
+```
+
+Keep its distinct `domains.newadmin` setting and all VM layout settings. With a
+provider that supports this mode, use the ordinary command:
+
+```sh
+vpsadmin-devcluster update <slug> services
+```
+
+The provider first copies the services closure, then streams the three raw
+credential files over its existing services SSH connection. Values never enter
+command arguments, environment variables, the Nix store or command output. The
+guest receiver validates the complete fixed bundle in a private sibling directory
+and atomically publishes `/var/lib/vpsadmin-devcluster-webui-credentials`, owned
+by root with mode 0700 and three mode-0600 files. Only then can the services switch
+run. The existing runtime credential copy, container bindings and systemd
+`LoadCredential` authentication remain unchanged. Missing or invalid guest
+credentials prevent the OAuth seed and React container from starting.
+
+An identical complete bundle is accepted on retry without replacing files or
+rotating credentials. A conflicting, incomplete or ambiguous destination or
+`.pending` sibling refuses delivery and stays intact for the operation owner to
+reconcile. Preserve the host originals. A failed copy or transfer leaves the
+prior applied services selection and pending update intact; a failed switch
+requires the normal pending-operation reconciliation. Successful credential
+delivery alone does not promote the applied selection. Maintenance copy-only
+updates deliver the same bundle before publishing their copied candidate.
+
+SSH delivery requires an existing services guest. For a new cluster, use the
+default mounted delivery or first boot with React disabled and then update
+services with SSH delivery. There is no automatic conversion between modes:
+all existing machine-layout and share equality checks still apply.
+
+Select a reviewed compatible workspace package before this update. The public
+gateway dispatches the selected package's provider; it has no candidate-provider
+override. Keep that package for recovery. An older mounted-only provider cannot
+update or boot this retained SSH layout with React enabled: its added credential
+share fails the layout check. It must not be used to regenerate credentials or
+as a rollback step. A capable provider can update services back to the disabled
+frontend while retaining the guest bundle and BFF session data.
+
+Selected and applied configuration labels record `webuiCredentialsDelivery` and,
+for SSH delivery, the receiver's closure path. These labels contain no secret
+values and do not change the machine descriptors.
 
 The packaged WebUI source is pinned to reviewed revision
 `534caa83a5f97d2b40b4a126886649b14dc9e8d3`. If the same session owns

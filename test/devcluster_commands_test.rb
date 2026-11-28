@@ -121,7 +121,8 @@ class DevclusterCommandsTest < Minitest::Test
       assert_equal({
         'webuiSourceKind' => 'worktree',
         'webuiSourceRevision' => '1111111111111111111111111111111111111111',
-        'webuiSourceDirty' => 'false'
+        'webuiSourceDirty' => 'false',
+        'webuiCredentialsDelivery' => 'mount'
       }, selected.fetch('labels'))
       refute(File.exist?(File.join(directory, 'webui-source.json')))
       build = events(env).find { |event| event['event'] == 'build' }
@@ -134,6 +135,88 @@ class DevclusterCommandsTest < Minitest::Test
       assert(second.success?, @last_output)
       values.each { |name, value| assert_equal(value, File.binread(File.join(bundle, name))) }
       assert_empty(Dir.glob(File.join(directory, '.webui-credentials.*')))
+    end
+  end
+
+  def test_ssh_webui_credentials_are_delivered_before_switch_without_changing_peers
+    with_workspace('vpsadmin', applied: true) do |env, directory|
+      env = enable_react_webui(env, directory, delivery: 'ssh')
+      File.write(File.join(directory, 'network'), "bridge\n")
+      before = JSON.parse(File.read(File.join(directory, 'applied-config.json')))
+      assert(run_helper('vpsadmin', env, 'update', 'services').success?, @last_output)
+      calls = events(env)
+      order = %w[copy webui-receive activate].map { |event| calls.index { |call| call['event'] == event } }
+      assert(order.all?)
+      assert_equal(order.sort, order)
+      received = calls.find { |call| call['event'] == 'webui-stream' }
+      assert_equal(195, received.fetch('bytes'))
+      bundle = File.join(directory, 'webui-credentials')
+      contents = %w[oauth-client-id oauth-client-secret session-secret].map { |name| File.binread(File.join(bundle, name)) }.join
+      assert_equal(Digest::SHA256.hexdigest(contents), received.fetch('sha256'))
+      refute(JSON.generate(calls).include?(contents.lines.first.strip))
+      after = JSON.parse(File.read(File.join(directory, 'applied-config.json')))
+      %w[node1 node2].each do |name|
+        assert_equal(before.dig('configuration', 'machines', name), after.dig('configuration', 'machines', name))
+        assert_equal(before.dig('provenance', name), after.dig('provenance', name))
+      end
+      assert_nil(after.fetch('pending'))
+    end
+  end
+
+  def test_ssh_webui_copy_delivery_and_switch_failures_preserve_pending_and_retry_identity
+    %w[copy webui-receive activate].each do |failure|
+      with_workspace('vpsadmin', applied: true) do |env, directory|
+        env = enable_react_webui(env, directory, delivery: 'ssh')
+        File.write(File.join(directory, 'network'), "bridge\n")
+        path = File.join(directory, 'applied-config.json')
+        before = JSON.parse(File.read(path))
+        assert_equal(23, run_helper('vpsadmin', env.merge('FAIL_AT' => failure), 'update', 'services').exitstatus, @last_output)
+        after = JSON.parse(File.read(path))
+        assert_equal(before.fetch('configuration'), after.fetch('configuration'))
+        assert_equal(before.fetch('provenance'), after.fetch('provenance'))
+        assert_equal(['services'], after.dig('pending', 'targets'))
+        refute(events(env).any? { |call| call['event'] == 'activate' }) unless failure == 'activate'
+        bundle = File.join(directory, 'webui-credentials')
+        contents = Dir.children(bundle).sort.to_h { |name| [name, File.binread(File.join(bundle, name))] }
+        assert(run_helper('vpsadmin', env, 'update', 'services').success?, @last_output)
+        assert_equal(contents, Dir.children(bundle).sort.to_h { |name| [name, File.binread(File.join(bundle, name))] })
+        assert_nil(JSON.parse(File.read(path)).fetch('pending'))
+        assert_locks_released(env)
+      end
+    end
+  end
+
+  def test_ssh_webui_missing_selected_capability_refuses_before_switch
+    with_workspace('vpsadmin', applied: true) do |env, directory|
+      env = enable_react_webui(env, directory, delivery: 'ssh')
+      File.write(File.join(directory, 'network'), "bridge\n")
+      refute(run_helper('vpsadmin', env.merge('TEST_OLD_WEBUI_PROVIDER' => '1'), 'update', 'services').success?)
+      assert_includes(@last_output, 'does not support SSH React credential delivery')
+      refute(events(env).any? { |call| %w[webui-receive activate].include?(call['event']) })
+    end
+  end
+
+  def test_invalid_webui_delivery_refuses_before_credentials_or_build
+    [nil, 'unknown', false].each do |delivery|
+      with_workspace('vpsadmin', applied: true) do |env, directory|
+        env = enable_react_webui(env, directory, delivery:)
+        refute(run_helper('vpsadmin', env, 'update', 'services').success?)
+        assert_includes(@last_output, 'credentialsDelivery must be mount or ssh')
+        assert_empty(events(env).reject { |call| call['event'] == 'payload-root' })
+        refute(File.exist?(File.join(directory, 'webui-credentials')))
+      end
+    end
+  end
+
+  def test_fresh_ssh_webui_start_refuses_before_credentials_build_or_vm_launch
+    with_workspace('vpsadmin') do |env, directory|
+      env = enable_react_webui(env, directory, delivery: 'ssh')
+      result = run_helper('vpsadmin', env.merge('TEST_START_NETWORK' => 'bridge'), 'start')
+      refute(result.success?, @last_output)
+      assert_includes(@last_output, 'require an existing services guest')
+      refute(events(env).any? { |call| %w[keygen rand build run copy webui-receive activate].include?(call['event']) })
+      refute(File.exist?(File.join(directory, 'webui-credentials')))
+      refute(File.exist?(File.join(directory, 'applied-config.json')))
     end
   end
 
@@ -1424,9 +1507,10 @@ class DevclusterCommandsTest < Minitest::Test
     end
   end
 
-  def enable_react_webui(env, directory)
+  def enable_react_webui(env, directory, delivery: :default)
     config = JSON.parse(File.read(env.fetch('TEST_CONFIG')))
     config['newWebui'] = { 'enable' => true }
+    config['newWebui']['credentialsDelivery'] = delivery unless delivery == :default
     config.fetch('domains')['newadmin'] = 'newadmin.example.test'
     path = File.join(directory, 'config.json')
     File.write(path, JSON.generate(config))
@@ -1755,6 +1839,8 @@ class DevclusterCommandsTest < Minitest::Test
               when 'ssh'
                 if ARGV.any? { |arg| arg.include?('switch-to-configuration') }
                   'activate'
+                elsif ARGV.last.end_with?('/bin/vpsadmin-devcluster-webui-credentials')
+                  'webui-receive'
                 elsif ARGV.last.include?('vpsadmin-devcluster-applied-')
                   'selection-proof'
                 elsif ARGV.last == 'true'
@@ -1829,10 +1915,15 @@ class DevclusterCommandsTest < Minitest::Test
           labels = if config.dig('newWebui', 'enable') == true
                      { 'webuiSourceRevision' => environment.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_REVISION'),
                        'webuiSourceDirty' => environment.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_DIRTY') == '1' ? 'true' : 'false',
-                       'webuiSourceKind' => environment.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_SOURCE_KIND') }
+                       'webuiSourceKind' => environment.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_SOURCE_KIND'),
+                       'webuiCredentialsDelivery' => config.dig('newWebui', 'credentialsDelivery') || 'mount' }
                    else
                      {}
                    end
+          if labels['webuiCredentialsDelivery'] == 'ssh'
+            labels['webuiCredentialsReceiver'] = '/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-webui-receiver/bin/vpsadmin-devcluster-webui-credentials'
+          end
+          labels.delete('webuiCredentialsDelivery') if ENV['TEST_OLD_WEBUI_PROVIDER'] == '1'
           labels.delete('webuiSourceKind') if ENV['TEST_PARTIAL_LABELS'] == '1'
           target = File.join(ENV.fetch('TEST_STORE'), "built-#{File.readlines(ENV.fetch('TEST_EVENTS')).length}.json")
           File.write(target, ENV['TEST_INVALID_RESULT'] == '1' ? '{invalid' : JSON.generate('machines' => machines, 'labels' => labels))
@@ -1862,6 +1953,14 @@ class DevclusterCommandsTest < Minitest::Test
           File.write(output, 'fixture')
         end
       when 'ssh'
+        if event == 'webui-receive'
+          require 'digest'
+          data = STDIN.read
+          File.open(ENV.fetch('TEST_EVENTS'), 'a') do |file|
+            file.puts(JSON.generate('event' => 'webui-stream', 'bytes' => data.bytesize, 'sha256' => Digest::SHA256.hexdigest(data)))
+          end
+          exit 0
+        end
         if event == 'selection-proof'
           if ENV['RUN_SELECTION_PROOF'] == '1'
             require 'open3'

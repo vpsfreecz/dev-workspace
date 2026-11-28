@@ -63,15 +63,24 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
         machines = next.machines // { services = change next.machines.services; };
       })) true)).success;
       testModule = import (builtins.getEnv "PROJECTION_PROVIDER" + "/nix/test.nix");
-      fixture = configSourcePath: (testModule (
+      fixture = configSourcePath: clusterConfigFile: (testModule (
         builtins.mapAttrs (_: _: "") (builtins.functionArgs testModule) // {
           lib = nixpkgs.lib; inherit vpsadmin;
-          topology = "single"; networkMode = "local"; workspace = "/fixture"; slug = "config-export";
-          inherit configSourcePath;
+          topology = "single"; networkMode = "bridge"; workspace = "/fixture"; slug = "config-export";
+          inherit configSourcePath clusterConfigFile;
+          webuiCredentialsDir = "/private/host-credentials";
+          vpsadminWebuiRevision = "1111111111111111111111111111111111111111";
+          vpsadminWebuiRevisionDirty = "0"; vpsadminWebuiSourceKind = "worktree";
         }
-      )) { pkgs = throw "unrelated package forced by config export fixture"; };
-      noConfig = fixture "";
-      config = fixture "/selected/configuration";
+      )) { pkgs = {
+        ruby = "/pinned/ruby";
+        writeShellScriptBin = name: script: "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-${name}";
+      }; };
+      noConfig = fixture "" "";
+      config = fixture "/selected/configuration" "";
+      mounted = fixture "" (builtins.getEnv "PROJECTION_WEBUI_MOUNT");
+      ssh = fixture "" (builtins.getEnv "PROJECTION_WEBUI_SSH");
+      invalid = fixture "" (builtins.getEnv "PROJECTION_WEBUI_INVALID");
       guestMounts = test: {
         services = ((builtins.elemAt test.machines.services.config.imports 1) {
           config = { }; pkgs = { }; lib = nixpkgs.lib;
@@ -80,6 +89,19 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
           pkgs = { }; lib = nixpkgs.lib;
         }).fileSystems;
       };
+      sshServices = (builtins.elemAt ssh.machines.services.config.imports 1) {
+        config = { }; pkgs.coreutils = "/pinned/coreutils"; lib = nixpkgs.lib;
+      };
+      retainedSsh = project old "services" (next // { labels = ssh.labels; });
+      # An older mounted-only projection adds a share to this SSH/disabled
+      # layout. Both the old and new strict layout contracts reject it.
+      oldMountedProjection = next // { machines = next.machines // {
+        services = next.machines.services // { sharedFileSystems =
+          next.machines.services.sharedFileSystems // {
+            webuiCredentials = mounted.machines.services.sharedFileSystems.webuiCredentials;
+          };
+        };
+      }; };
     in
     assert services.machines.node1 == old.machines.node1;
     assert services.machines.services.toplevel == "/new/system";
@@ -101,17 +123,48 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
     assert builtins.all (mounts: !(builtins.hasAttr "/mnt/configuration" mounts)) (builtins.attrValues (guestMounts noConfig));
     assert builtins.all (mounts: mounts."/mnt/configuration".device == "config") (builtins.attrValues (guestMounts config));
     assert builtins.all refused mutations;
+    assert !(noConfig.machines.services.sharedFileSystems ? webuiCredentials);
+    assert mounted.machines.services.sharedFileSystems.webuiCredentials == "/private/host-credentials";
+    assert !(ssh.machines.services.sharedFileSystems ? webuiCredentials);
+    assert ssh.machines.services.sharedFileSystems == noConfig.machines.services.sharedFileSystems;
+    assert ssh.machines.node1.sharedFileSystems == noConfig.machines.node1.sharedFileSystems;
+    assert (guestMounts mounted).services."/mnt/vpsadmin-webui-credentials".device == "webuiCredentials";
+    assert !(builtins.hasAttr "/mnt/vpsadmin-webui-credentials" (guestMounts ssh).services);
+    assert ssh.labels.webuiCredentialsDelivery == "ssh";
+    assert mounted.labels.webuiCredentialsDelivery == "mount";
+    assert ssh.labels ? webuiCredentialsReceiver && !(mounted.labels ? webuiCredentialsReceiver);
+    assert sshServices.systemd.services.vpsadmin-devcluster-webui-credentials.content.unitConfig.RequiresMountsFor ==
+      "/var/lib/vpsadmin-devcluster-webui-credentials";
+    assert nixpkgs.lib.hasInfix "--check" sshServices.systemd.services.vpsadmin-devcluster-webui-credentials.content.script;
+    assert builtins.elem "vpsadmin-devcluster-webui-credentials.service"
+      sshServices.systemd.services.vpsadmin-devcluster-webui-seed.content.requires;
+    assert sshServices.systemd.services."container@newadmin".content.requires == [ "vpsadmin-devcluster-webui-seed.service" ];
+    assert !(builtins.tryEval (builtins.deepSeq invalid.labels true)).success;
+    assert retainedSsh.machines.node1 == old.machines.node1;
+    assert retainedSsh.machines.services.sharedFileSystems == old.machines.services.sharedFileSystems;
+    assert !(builtins.tryEval (builtins.deepSeq (project old "services" oldMountedProjection) true)).success;
     assert !(builtins.tryEval (builtins.deepSeq (project old "services" (next // {
       machines = builtins.removeAttrs next.machines [ "node1" ];
     })) true)).success;
     { lazyServices = true; retainedBoot = true; absentImagePreserved = true; selectedTargets = true;
-      configExportAndGuestMount = true; refusedLayoutChanges = builtins.length mutations + 2; }
+      configExportAndGuestMount = true; webuiDeliveryModes = true; mountedDowngradeRefused = true;
+      refusedLayoutChanges = builtins.length mutations + 2; }
   NIX
-  stdout, stderr, result = Open3.capture3({ 'PROJECTION_PROVIDER' => provider,
-    'PROJECTION_NIXPKGS' => nixpkgs, 'PROJECTION_VPSADMIN' => vpsadmin },
-    'nix', 'eval', '--impure', '--json', '--expr', expression)
-  abort stderr unless result.success?
-  puts stdout
+  Dir.mktmpdir('webui-projection') do |directory|
+    paths = %w[mount ssh invalid].to_h do |mode|
+      path = File.join(directory, mode + '.json')
+      File.write(path, JSON.generate('newWebui' => { 'enable' => true, 'credentialsDelivery' => mode },
+                                    'domains' => { 'newadmin' => 'newadmin.example.test' }))
+      [mode, path]
+    end
+    stdout, stderr, result = Open3.capture3({ 'PROJECTION_PROVIDER' => provider,
+      'PROJECTION_WEBUI_MOUNT' => paths.fetch('mount'), 'PROJECTION_WEBUI_SSH' => paths.fetch('ssh'),
+      'PROJECTION_WEBUI_INVALID' => paths.fetch('invalid'),
+      'PROJECTION_NIXPKGS' => nixpkgs, 'PROJECTION_VPSADMIN' => vpsadmin },
+      'nix', 'eval', '--impure', '--json', '--expr', expression)
+    abort stderr unless result.success?
+    puts stdout
+  end
 end
 
 # Evaluate only the real incident-file selection with tiny fixture directories.
@@ -425,7 +478,8 @@ Dir.mktmpdir('devcluster-nix-smoke') do |workspace|
       expected_labels = {
         'webuiSourceRevision' => '534caa83a5f97d2b40b4a126886649b14dc9e8d3',
         'webuiSourceDirty' => 'false',
-        'webuiSourceKind' => 'pinned'
+        'webuiSourceKind' => 'pinned',
+        'webuiCredentialsDelivery' => 'mount'
       }
       abort 'WebUI source labels were not retained in the build' unless rendered.fetch('labels') == expected_labels
       puts 'vpsadmin: enabled bridge WebUI configuration evaluated'

@@ -452,6 +452,7 @@
               ruby test/devcluster_status_test.rb
               ruby test/devcluster_commands_test.rb
               ruby test/devcluster_webui_seed_test.rb
+              ruby test/devcluster_webui_credentials_test.rb
               ruby test/devcluster_runner_test.rb
               ruby test/devcluster_maintenance_test.rb
               ruby test/devcluster_store_roots_test.rb
