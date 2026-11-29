@@ -63,9 +63,13 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
         machines = next.machines // { services = change next.machines.services; };
       })) true)).success;
       testModule = import (builtins.getEnv "PROJECTION_PROVIDER" + "/nix/test.nix");
-      fixture = configSourcePath: clusterConfigFile: (testModule (
+      selectedWebui = {
+        nixosModules.default = { };
+        packages.x86_64-linux = { frontend = "/selected/webui/frontend"; bff = "/selected/webui/bff"; };
+      };
+      fixtureFrom = testModule: configSourcePath: clusterConfigFile: (testModule (
         builtins.mapAttrs (_: _: "") (builtins.functionArgs testModule) // {
-          lib = nixpkgs.lib; inherit vpsadmin;
+          lib = nixpkgs.lib; inherit vpsadmin; vpsadminWebui = selectedWebui;
           topology = "single"; networkMode = "bridge"; workspace = "/fixture"; slug = "config-export";
           inherit configSourcePath clusterConfigFile;
           webuiCredentialsDir = "/private/host-credentials";
@@ -76,6 +80,18 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
         ruby = "/pinned/ruby";
         writeShellScriptBin = name: script: "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-${name}";
       }; };
+      fixture = fixtureFrom testModule;
+      enabledFixture = fixtureFrom (import (builtins.getEnv "PROJECTION_ENABLED_PROVIDER" + "/nix/test.nix"));
+      enabled = enabledFixture "" "";
+      disabled = enabledFixture "" (builtins.getEnv "PROJECTION_WEBUI_DISABLED");
+      servicesConfig = test: (builtins.elemAt test.machines.services.config.imports 1) {
+        config = { }; lib = nixpkgs.lib;
+        pkgs = { coreutils = "/pinned/coreutils"; stdenv.hostPlatform.system = "x86_64-linux"; };
+      };
+      enabledServices = servicesConfig enabled;
+      disabledServices = servicesConfig disabled;
+      webui = enabledServices.containers.newadmin.content.config.services.vpsadmin-webui;
+      domain = (builtins.fromJSON (builtins.readFile (builtins.getEnv "PROJECTION_ENABLED_PROVIDER" + "/default-config.json"))).domains.newadmin;
       noConfig = fixture "" "";
       config = fixture "/selected/configuration" "";
       mounted = fixture "" (builtins.getEnv "PROJECTION_WEBUI_MOUNT");
@@ -124,6 +140,20 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
     assert builtins.all (mounts: mounts."/mnt/configuration".device == "config") (builtins.attrValues (guestMounts config));
     assert builtins.all refused mutations;
     assert !(noConfig.machines.services.sharedFileSystems ? webuiCredentials);
+    assert enabledServices.containers.newadmin.condition && enabledServices.containers.newadmin.content.autoStart;
+    assert webui.enable;
+    assert webui.frontendPackage == selectedWebui.packages.x86_64-linux.frontend;
+    assert webui.bffPackage == selectedWebui.packages.x86_64-linux.bff;
+    assert webui.publicOrigin == "https://${domain}" && webui.api.version == "7.0";
+    assert nixpkgs.lib.hasSuffix "/_auth/oauth2/authorize" webui.oauth.authorizeUrl;
+    assert enabledServices.services.nginx.virtualHosts.${domain}.addSSL;
+    assert builtins.elem "vpsadmin-devcluster-webui-seed.service"
+      enabledServices.systemd.services."container@newadmin".content.requires;
+    assert enabled.machines.services.sharedFileSystems.webuiCredentials == "/private/host-credentials";
+    assert !(disabled.machines.services.sharedFileSystems ? webuiCredentials);
+    assert !disabledServices.containers.newadmin.condition;
+    assert !disabledServices.systemd.services.vpsadmin-devcluster-webui-seed.condition;
+    assert !(builtins.hasAttr domain disabledServices.services.nginx.virtualHosts);
     assert mounted.machines.services.sharedFileSystems.webuiCredentials == "/private/host-credentials";
     assert !(ssh.machines.services.sharedFileSystems ? webuiCredentials);
     assert ssh.machines.services.sharedFileSystems == noConfig.machines.services.sharedFileSystems;
@@ -148,9 +178,23 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
     })) true)).success;
     { lazyServices = true; retainedBoot = true; absentImagePreserved = true; selectedTargets = true;
       configExportAndGuestMount = true; webuiDeliveryModes = true; mountedDowngradeRefused = true;
+      siteDefaultsFrontendBffOauthTlsMount = true; explicitDisableOverridesSiteDefaults = true;
       refusedLayoutChanges = builtins.length mutations + 2; }
   NIX
   Dir.mktmpdir('webui-projection') do |directory|
+    enabled_provider = File.join(directory, 'enabled-provider')
+    FileUtils.cp_r(provider, enabled_provider)
+    File.chmod(0o600, File.join(enabled_provider, 'default-config.json'))
+    defaults = JSON.parse(File.read(File.join(provider, 'default-config.json')))
+    defaults['newWebui'] = { 'enable' => true }
+    defaults.fetch('domains')['newadmin'] = 'newadmin.example.test'
+    if ENV['PROJECTION_SITE_DEFAULTS']
+      FileUtils.cp(ENV.fetch('PROJECTION_SITE_DEFAULTS'), File.join(enabled_provider, 'default-config.json'))
+    else
+      File.write(File.join(enabled_provider, 'default-config.json'), JSON.generate(defaults))
+    end
+    disabled = File.join(directory, 'disabled.json')
+    File.write(disabled, JSON.generate('newWebui' => { 'enable' => false }))
     paths = %w[mount ssh invalid].to_h do |mode|
       path = File.join(directory, mode + '.json')
       File.write(path, JSON.generate('newWebui' => { 'enable' => true, 'credentialsDelivery' => mode },
@@ -158,6 +202,7 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
       [mode, path]
     end
     stdout, stderr, result = Open3.capture3({ 'PROJECTION_PROVIDER' => provider,
+      'PROJECTION_ENABLED_PROVIDER' => enabled_provider, 'PROJECTION_WEBUI_DISABLED' => disabled,
       'PROJECTION_WEBUI_MOUNT' => paths.fetch('mount'), 'PROJECTION_WEBUI_SSH' => paths.fetch('ssh'),
       'PROJECTION_WEBUI_INVALID' => paths.fetch('invalid'),
       'PROJECTION_NIXPKGS' => nixpkgs, 'PROJECTION_VPSADMIN' => vpsadmin },
@@ -316,6 +361,8 @@ if ARGV.first == '--projection-only'
     provider = File.join(directory, 'provider')
     FileUtils.cp_r(File.join(root, 'dev-clusters/vpsadmin'), provider)
     FileUtils.cp(File.join(root, 'test/fixtures/vpsadmin-config.json'), File.join(provider, 'default-config.json'))
+    # Match the installed provider's read-only default before copying the fixture.
+    File.chmod(0o444, File.join(provider, 'default-config.json'))
     check_projection_contract(provider:, nixpkgs: inputs.fetch('nixpkgs'), vpsadmin: inputs.fetch('vpsadmin'))
   end
   exit 0

@@ -639,11 +639,17 @@ services VM when the cluster config enables it:
 }
 ```
 
-Use a distinct DNS name for `domains.newadmin`. The React service is disabled
-when these settings are absent. Enabled clusters require bridge networking;
-`start` and `update` reject an enabled local cluster. The public TLS endpoint
-proxies to the new container's private nginx on loopback port 18082. Its OAuth
-BFF listens on loopback port 3001 inside that container. The
+Use a distinct DNS name for `domains.newadmin`. The consuming workspace can
+enable React in its cluster defaults. New clusters use those defaults, and
+existing configurations inherit missing fields during normal merging. Set
+`newWebui.enable` to `false` to keep React disabled. React remains disabled
+unless the merged configuration enables it.
+
+React requires bridge networking. Set `newWebui.enable` to `false` for local
+networking; `start` and `update` reject an enabled local cluster.
+
+The public TLS endpoint proxies to the new container's private nginx on loopback
+port 18082. Its OAuth BFF listens on loopback port 3001 inside that container. The
 container uses the cluster CA to validate its HTTPS calls to the auth service.
 
 Before the first boot, prepare the selected API and WebUI sources together.

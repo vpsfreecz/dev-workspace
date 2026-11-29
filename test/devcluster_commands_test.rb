@@ -89,6 +89,67 @@ class DevclusterCommandsTest < Minitest::Test
     end
   end
 
+  def test_react_site_defaults_are_copied_and_inherited_by_ordinary_start
+    [nil, {}, { 'newWebui' => {} }].each_with_index do |saved, index|
+      with_workspace('vpsadmin') do |env, directory|
+        env = react_site_defaults(env, directory)
+        File.write(env.fetch('TEST_CONFIG'), JSON.generate(saved)) if saved
+        worktree = File.join(env.fetch('DEVCLUSTER_WORKSPACE'), 'worktrees', env.fetch('TEST_SLUG'), 'vpsadmin-webui')
+        FileUtils.mkdir_p(worktree) if index == 1
+        stdout, stderr, result = Open3.capture3(
+          env.merge('FAIL_AT' => 'build'), File.join(ROOT, 'dev-clusters/vpsadmin/bin/devcluster'),
+          'start', env.fetch('TEST_SLUG')
+        )
+        assert_equal(23, result.exitstatus, stdout + stderr)
+        assert_equal(true, JSON.parse(File.read(env.fetch('TEST_CONFIG'))).dig('newWebui', 'enable'))
+        build = events(env).find { |event| event['event'] == 'build' }
+        selected = build.fetch('environment')
+        assert_equal('bridge', selected.fetch('VPSADMIN_DEVCLUSTER_NETWORK'))
+        assert_equal('single', selected.fetch('VPSADMIN_DEVCLUSTER_TOPOLOGY'))
+        assert_equal(File.join(directory, 'webui-credentials'), selected.fetch('VPSADMIN_DEVCLUSTER_WEBUI_CREDENTIALS_DIR'))
+        overrides = {}
+        build.fetch('argv').each_cons(3) { |flag, name, value| overrides[name] = value if flag == '--override-input' }
+        if index == 1
+          assert_equal('path:' + worktree, overrides.fetch('vpsadminWebui'))
+          assert_equal('worktree', selected.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_SOURCE_KIND'))
+          assert_equal('1111111111111111111111111111111111111111', selected.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_REVISION'))
+        else
+          refute(overrides.key?('vpsadminWebui'))
+          assert_equal('pinned', selected.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_SOURCE_KIND'))
+          assert_equal('534caa83a5f97d2b40b4a126886649b14dc9e8d3', selected.fetch('VPSADMIN_DEVCLUSTER_VPSADMIN_WEBUI_REVISION'))
+        end
+        assert_equal(%w[oauth-client-id oauth-client-secret session-secret], Dir.children(File.join(directory, 'webui-credentials')).sort)
+        refute(events(env).any? { |event| event['event'] == 'run' })
+        assert_locks_released(env)
+      end
+    end
+  end
+
+  def test_react_site_default_does_not_override_explicit_disable
+    %w[start update].each do |command|
+      with_workspace('vpsadmin', applied: command == 'update') do |env, directory|
+        env = react_site_defaults(env, directory)
+        File.write(env.fetch('TEST_CONFIG'), JSON.generate('newWebui' => { 'enable' => false }))
+        assert_equal(23, run_helper('vpsadmin', env.merge('FAIL_AT' => 'build'), command, command == 'update' ? 'services' : nil).exitstatus, @last_output)
+        assert_equal(false, JSON.parse(File.read(env.fetch('TEST_CONFIG'))).dig('newWebui', 'enable'))
+        refute(File.exist?(File.join(directory, 'webui-credentials')))
+        refute(events(env).any? { |event| %w[rand webui-receive run activate].include?(event['event']) })
+        assert_locks_released(env)
+      end
+    end
+  end
+
+  def test_react_remains_optional_without_site_default
+    with_workspace('vpsadmin') do |env, directory|
+      env = env.merge('TEST_CONFIG' => File.join(directory, 'config.json'))
+      assert_equal(23, run_helper('vpsadmin', env.merge('FAIL_AT' => 'build'), 'start').exitstatus, @last_output)
+      refute(JSON.parse(File.read(env.fetch('TEST_CONFIG'))).key?('newWebui'))
+      refute(File.exist?(File.join(directory, 'webui-credentials')))
+      refute(events(env).any? { |event| event['event'] == 'rand' })
+      assert_locks_released(env)
+    end
+  end
+
   def test_react_webui_credentials_are_stable_and_source_is_recorded
     with_workspace('vpsadmin', applied: true) do |env, directory|
       env = enable_react_webui(env, directory)
@@ -1505,6 +1566,15 @@ class DevclusterCommandsTest < Minitest::Test
       Process.kill('TERM', pid)
       Process.wait(pid)
     end
+  end
+
+  def react_site_defaults(env, directory)
+    defaults = JSON.parse(File.read(env.fetch('TEST_CONFIG')))
+    defaults['newWebui'] = { 'enable' => true }
+    defaults.fetch('domains')['newadmin'] = 'newadmin.example.test'
+    path = File.join(env.fetch('DEVCLUSTER_WORKSPACE'), 'site-defaults.json')
+    File.write(path, JSON.generate(defaults))
+    env.merge('VPSADMIN_DEVCLUSTER_DEFAULT_CONFIG' => path, 'TEST_CONFIG' => File.join(directory, 'config.json'))
   end
 
   def enable_react_webui(env, directory, delivery: :default)
