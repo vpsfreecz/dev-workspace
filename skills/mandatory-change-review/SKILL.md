@@ -118,7 +118,10 @@ the final tree or run the installed generated-pin verifier and bind any intermed
 deployed range. Changes to migrations, substantive baseline behavior, conflicts
 or unproved scope still require the applicable review. This exception preserves
 initial final review, history consolidation and explicit integration approval.
-Verification reuse separately requires exact derivation and input identities.
+Exact cached verification requires the prescribed derivation and input
+identities. Acceptance of earlier behavioral test evidence follows the
+applicable workspace verification policy and creates no review exemption;
+retained automated equivalence and recovery contracts remain unchanged.
 
 1. Confirm that the intended substantive deliverable is complete. Routine
    planning, investigation, findings, session tracking and evidence alone do
