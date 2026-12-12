@@ -414,6 +414,22 @@ The default seed creates:
 - a vpsf-status instance on the services VM, exposed as
   `https://status.staging.example.test/`.
 
+### Authentication logos
+
+Set `authentication.lightLogo` or `authentication.darkLogo` in the cluster's
+`config.json` to select public login logos from the configuration worktree. Each
+value is relative to `configSourcePath`, for example
+`configs/vpsadmin/auth-assets/logo-light.png`. The configuration source must be
+present, and each path must name an existing regular image file. Absolute paths
+and empty, `.` or `..` path components are rejected. Omitting a field or setting
+it to `null` keeps that scheme's existing logo selection.
+
+The vpsAdmin authentication module copies the files into the API closure and
+serves them through its normal same-origin logo routes. Apply logo changes with
+the ordinary services update; editing a source file does not change an existing
+closure. These settings do not import the site's other configuration or change
+seeded users.
+
 ### Incident policy declaration
 
 To use a local incident-policy declaration, set `incidentPolicyFile` in the
