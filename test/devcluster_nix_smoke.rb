@@ -72,14 +72,50 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
       )) { pkgs = throw "unrelated package forced by config export fixture"; };
       noConfig = fixture "";
       config = fixture "/selected/configuration";
+      servicesModule = test: builtins.elemAt test.machines.services.config.imports 1;
       guestMounts = test: {
-        services = ((builtins.elemAt test.machines.services.config.imports 1) {
-          config = { }; pkgs = { }; lib = nixpkgs.lib;
+        services = (servicesModule test {
+          config = { }; options = { }; pkgs = { }; lib = nixpkgs.lib;
         }).fileSystems;
         node1 = ((builtins.elemAt test.machines.node1.config.imports 2) {
           pkgs = { }; lib = nixpkgs.lib;
         }).fileSystems;
       };
+      lib = nixpkgs.lib;
+      defaults = builtins.fromJSON (builtins.readFile (builtins.getEnv "PROJECTION_PROVIDER" + "/default-config.json"));
+      cacheOverrides = name:
+        let
+          merged = lib.evalModules {
+            modules = [
+              {
+                options.vpsadmin.${name} = {
+                  enable = lib.mkEnableOption "the cache";
+                  api = lib.mkOption {
+                    type = lib.types.attrsOf (lib.types.submodule {
+                      options = {
+                        domain = lib.mkOption { type = lib.types.str; };
+                        backend.path = lib.mkOption { type = lib.types.str; };
+                      };
+                    });
+                  };
+                };
+                config.vpsadmin.${name}.api.test = {
+                  domain = "api.vpsadmin.test";
+                  backend.path = "/run/haproxy/test-api.sock";
+                };
+              }
+              ({ options, ... }: {
+                # Leave cache definitions intact so the merge rejects undeclared names.
+                vpsadmin = removeAttrs (servicesModule noConfig {
+                  inherit lib options; config = { }; pkgs = { };
+                }).vpsadmin [ "api" "authentication" "databaseSetup" "frontend" "plugins" "supervisor" ];
+              })
+            ];
+          };
+        in merged.config.vpsadmin.${name}.api == {
+          test = { domain = defaults.domains.api; backend.path = "/run/haproxy/test-api.sock"; };
+          maintenance = { domain = defaults.tmpDomains.api; backend.path = "/run/haproxy/vpsadmin-api.sock"; };
+        };
     in
     assert services.machines.node1 == old.machines.node1;
     assert services.machines.services.toplevel == "/new/system";
@@ -100,12 +136,15 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
     assert builtins.all (m: m.sharedFileSystems.config == "/selected/configuration") (builtins.attrValues config.machines);
     assert builtins.all (mounts: !(builtins.hasAttr "/mnt/configuration" mounts)) (builtins.attrValues (guestMounts noConfig));
     assert builtins.all (mounts: mounts."/mnt/configuration".device == "config") (builtins.attrValues (guestMounts config));
+    assert cacheOverrides "varnish";
+    assert cacheOverrides "vinyl-cache";
     assert builtins.all refused mutations;
     assert !(builtins.tryEval (builtins.deepSeq (project old "services" (next // {
       machines = builtins.removeAttrs next.machines [ "node1" ];
     })) true)).success;
     { lazyServices = true; retainedBoot = true; absentImagePreserved = true; selectedTargets = true;
-      configExportAndGuestMount = true; refusedLayoutChanges = builtins.length mutations + 2; }
+      configExportAndGuestMount = true; cacheOverrides = [ "varnish" "vinyl-cache" ];
+      refusedLayoutChanges = builtins.length mutations + 2; }
   NIX
   stdout, stderr, result = Open3.capture3({ 'PROJECTION_PROVIDER' => provider,
     'PROJECTION_NIXPKGS' => nixpkgs, 'PROJECTION_VPSADMIN' => vpsadmin },
@@ -129,7 +168,7 @@ def check_authentication_logo_contract(provider:, nixpkgs:)
         configSourcePath = builtins.getEnv "LOGO_SOURCE";
       })) { pkgs = throw "unrelated package forced by logo fixture"; };
       services = (builtins.elemAt test.machines.services.config.imports 1) {
-        inherit lib; config = { }; pkgs = { };
+        inherit lib; config = { }; options = { }; pkgs = { };
       };
       selected = services.vpsadmin.authentication or { };
       merged = lib.evalModules { modules = [ {
@@ -214,7 +253,7 @@ def check_incident_policy_contract(root)
         topology = builtins.getEnv "INCIDENT_POLICY_TOPOLOGY";
         clusterConfigFile = builtins.getEnv "INCIDENT_POLICY_CONFIG";
       })) { inherit pkgs; };
-      services = (builtins.elemAt test.machines.services.config.imports 1) { inherit pkgs lib; config = { }; };
+      services = (builtins.elemAt test.machines.services.config.imports 1) { inherit pkgs lib; config = { }; options = { }; };
       components = [ "api" "supervisor" "databaseSetup" ];
       merged = lib.evalModules { modules = [ {
         options.vpsadmin = lib.genAttrs components (_: { configDirectory = lib.mkOption {
@@ -341,7 +380,7 @@ if ARGV.first == '--projection-only'
   stdout, stderr, result = Open3.capture3({ 'PROJECTION_SOURCE' => root },
     'nix', 'eval', '--impure', '--json', '--expr', <<~'NIX')
       let repo = builtins.getFlake (builtins.getEnv "PROJECTION_SOURCE"); in {
-        nixpkgs = repo.inputs.nixpkgs.outPath;
+        nixpkgs = repo.inputs.devcluster-vpsadminos.inputs.nixpkgs.outPath;
         vpsadmin = repo.inputs.devcluster-vpsadmin.outPath;
       }
     NIX

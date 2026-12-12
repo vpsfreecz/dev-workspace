@@ -1181,6 +1181,7 @@ let
   servicesModule =
     {
       config,
+      options,
       pkgs,
       lib,
       ...
@@ -1580,7 +1581,8 @@ let
           taskRefreshInterval = 60;
         };
 
-        varnish.api = {
+        # The selected vpsAdmin source declares the cache option used by this guest.
+        ${if options ? vpsadmin.vinyl-cache.enable then "vinyl-cache" else "varnish"}.api = {
           test.domain = lib.mkForce domains.api;
           maintenance = {
             domain = tmpDomains.api;
