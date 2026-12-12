@@ -56,6 +56,42 @@ let
 
   domains = devConfig.domains;
   tmpDomains = devConfig.tmpDomains;
+  authenticationConfig = devConfig.authentication or { };
+  authenticationLogo =
+    name:
+    let
+      field = "authentication.${name}";
+      value = authenticationConfig.${name};
+      file = "${configSourcePath}/${value}";
+    in
+    if
+      !(builtins.isString value)
+      || value == ""
+      || lib.hasPrefix "/" value
+      || lib.any (part: builtins.elem part [ "" "." ".." ]) (lib.splitString "/" value)
+    then
+      throw "${field} must be a nonempty relative file path without empty, . or .. components"
+    else if configSourcePath == "" then
+      throw "${field} requires a configuration source"
+    else if
+      !(builtins.pathExists file)
+      || ((builtins.readDir (builtins.dirOf file)).${builtins.baseNameOf file} or null) != "regular"
+    then
+      throw "${field} must name an existing regular file under the configuration source"
+    else
+      builtins.toPath file;
+  authenticationLogos =
+    if !(builtins.isAttrs authenticationConfig) then
+      throw "authentication must be an object"
+    else
+      listToAttrs (
+        map (name: nameValuePair name (authenticationLogo name)) (
+          filter (name: (authenticationConfig.${name} or null) != null) [
+            "lightLogo"
+            "darkLogo"
+          ]
+        )
+      );
   newWebuiConfig = devConfig.newWebui or { };
   newWebuiEnabled =
     if builtins.isBool (newWebuiConfig.enable or false) then
@@ -1589,7 +1625,8 @@ let
             backend.address = "unix:/run/haproxy/vpsadmin-webui.sock";
           };
         };
-      };
+      }
+      // optionalAttrs (authenticationLogos != { }) { authentication = authenticationLogos; };
 
       services.nginx.virtualHosts =
         sslVirtualHosts

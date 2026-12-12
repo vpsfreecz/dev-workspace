@@ -114,6 +114,84 @@ def check_projection_contract(provider:, nixpkgs:, vpsadmin:)
   puts stdout
 end
 
+# Force only the real services-module logo selections with public fixture files.
+def check_authentication_logo_contract(provider:, nixpkgs:)
+  expression = <<~'NIX'
+    let
+      lib = (import (builtins.getEnv "LOGO_NIXPKGS") { system = "x86_64-linux"; }).lib;
+      testModule = import (builtins.getEnv "LOGO_PROVIDER" + "/nix/test.nix");
+      test = (testModule (builtins.mapAttrs (_: _: "") (builtins.functionArgs testModule) // {
+        inherit lib;
+        vpsadmin.outPath = builtins.getEnv "LOGO_FIXTURE";
+        workspace = "/fixture"; slug = "authentication-logo-smoke";
+        topology = "single"; networkMode = "local";
+        clusterConfigFile = builtins.getEnv "LOGO_CONFIG";
+        configSourcePath = builtins.getEnv "LOGO_SOURCE";
+      })) { pkgs = throw "unrelated package forced by logo fixture"; };
+      services = (builtins.elemAt test.machines.services.config.imports 1) {
+        inherit lib; config = { }; pkgs = { };
+      };
+      selected = services.vpsadmin.authentication or { };
+      merged = lib.evalModules { modules = [ {
+        options = lib.genAttrs [ "lightLogo" "darkLogo" ] (_: lib.mkOption {
+          type = lib.types.nullOr lib.types.path; default = null;
+        });
+      } selected ]; };
+    in { declared = builtins.attrNames selected; paths = merged.config; }
+  NIX
+  Dir.mktmpdir('devcluster-authentication-logos') do |temporary|
+    selected_provider = File.join(temporary, 'provider')
+    FileUtils.cp_r(provider, selected_provider)
+    FileUtils.cp(File.expand_path('../../test/fixtures/vpsadmin-config.json', provider),
+      File.join(selected_provider, 'default-config.json')) unless File.exist?(File.join(selected_provider, 'default-config.json'))
+    fixture = File.join(temporary, 'fixture')
+    FileUtils.mkdir_p(File.join(fixture, 'api/db/seeds'))
+    File.write(File.join(fixture, 'api/db/seeds/test.nix'), '{ location.domain = "example.test"; }')
+    source = File.join(temporary, 'configuration')
+    FileUtils.mkdir_p(File.join(source, 'public'))
+    %w[light dark].each do |scheme|
+      File.write(File.join(source, 'public', "#{scheme}.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    end
+    config = File.join(temporary, 'config.json')
+    environment = { 'LOGO_NIXPKGS' => nixpkgs, 'LOGO_PROVIDER' => selected_provider,
+      'LOGO_FIXTURE' => fixture, 'LOGO_CONFIG' => config, 'LOGO_SOURCE' => source }
+    evaluate = lambda do |values, root = source, invalid: nil|
+      File.write(config, JSON.generate(values))
+      out, err, status = Open3.capture3(environment.merge('LOGO_SOURCE' => root),
+        'nix', 'eval', '--offline', '--impure', '--json', '--expr', expression)
+      if invalid
+        abort "Invalid #{invalid} accepted" if status.success?
+        abort "Missing field-specific #{invalid} error" unless err.include?(invalid)
+        next
+      end
+      abort err unless status.success?
+      JSON.parse(out)
+    end
+    absent = evaluate.call({})
+    [{ 'authentication' => {} }, { 'authentication' => { 'lightLogo' => nil, 'darkLogo' => nil } }].each do |values|
+      abort 'Absent/null logos changed old module selection' unless evaluate.call(values) == absent
+    end
+    abort 'Absent logos introduced module definitions' unless absent == { 'declared' => [], 'paths' => { 'lightLogo' => nil, 'darkLogo' => nil } }
+    %w[lightLogo darkLogo].each do |field|
+      scheme = field == 'lightLogo' ? 'light' : 'dark'
+      relative = "public/#{scheme}.svg"
+      chosen = evaluate.call({ 'authentication' => { field => relative } })
+      abort "Wrong #{field} selection" unless chosen.fetch('declared') == [field] && chosen.fetch('paths') == absent.fetch('paths').merge(field => File.join(source, relative))
+      [false, 1, [], {}, '', '/absolute.svg', '../outside.svg', './public/light.svg', 'public/../light.svg', 'public//light.svg', 'public/', 'public/missing.svg', 'public'].each do |value|
+        evaluate.call({ 'authentication' => { field => value } }, invalid: "authentication.#{field}")
+      end
+      ['', File.join(temporary, 'missing-root')].each do |missing_root|
+        evaluate.call({ 'authentication' => { field => relative } }, missing_root, invalid: "authentication.#{field}")
+      end
+    end
+    both = evaluate.call({ 'authentication' => { 'lightLogo' => 'public/light.svg', 'darkLogo' => 'public/dark.svg' } })
+    abort 'Both logos did not resolve under the source' unless both.fetch('paths') == {
+      'lightLogo' => File.join(source, 'public/light.svg'), 'darkLogo' => File.join(source, 'public/dark.svg') }
+    [nil, false, 1, [], 'invalid'].each { |value| evaluate.call({ 'authentication' => value }, invalid: 'authentication') }
+    puts 'authentication logos: absent/null, light/dark/both selection and invalid fields/paths/roots passed (evaluation only)'
+  end
+end
+
 # Evaluate only the real incident-file selection with tiny fixture directories.
 # The module system merges its actual mkIf/mkForce definitions; no VM is selected.
 def check_incident_policy_contract(root)
@@ -243,6 +321,16 @@ def check_incident_policy_contract(root)
   end
 end
 
+if ARGV == ['--authentication-logos-only']
+  root = File.expand_path('..', __dir__)
+  out, err, status = Open3.capture3({ 'LOGO_ROOT' => root },
+    'nix', 'eval', '--offline', '--impure', '--raw', '--expr',
+    '(builtins.getFlake (builtins.getEnv "LOGO_ROOT")).inputs.nixpkgs.outPath')
+  abort err unless status.success?
+  check_authentication_logo_contract(provider: File.join(root, 'dev-clusters/vpsadmin'), nixpkgs: out)
+  exit 0
+end
+
 if ARGV == ['--incident-policy-only']
   check_incident_policy_contract(File.expand_path('..', __dir__))
   exit 0
@@ -322,6 +410,7 @@ Dir.mktmpdir('devcluster-nix-smoke') do |workspace|
         'nix', 'eval', '--impure', '--json', '--expr',
         '(builtins.getFlake (builtins.getEnv "PROJECTION_OS_SOURCE")).inputs.nixpkgs.outPath'))
       check_projection_contract(provider: source, nixpkgs:, vpsadmin:)
+      check_authentication_logo_contract(provider: source, nixpkgs:)
       provenance = JSON.parse(run!(environment, 'nix', 'eval', *common, '--json',
                                    "path:#{source}#lib.webuiPackageProvenance"))
       abort 'WebUI frontend/BFF package provenance differs' unless provenance.fetch('frontend') == provenance.fetch('bff')
