@@ -547,12 +547,27 @@ class MigrationTest < Minitest::Test
       path = File.join(directory, name)
       contents = File.binread(path)
       record = JSON.parse(contents)
-      if record['state'] == 'ready'
+      if name == 'runtime-authority-valid-worker-binding.json'
+        # A current worker binding is valid for the runtime, but outside legacy migration.
+        fields = VpsfreeDevWorkspaceMigration::AUTHORITY_KEYS + %w[codex_active_thread_id codex_binding_revision]
+        assert_equal(fields.sort, record.keys.sort, path)
+        assert_kind_of(Integer, record.fetch('schema'), path)
+        assert_equal(4, record.fetch('schema'), path)
+        assert_equal('ready', record.fetch('state'), path)
+        assert_kind_of(String, record.fetch('codex_active_thread_id'), path)
+        refute_empty(record.fetch('codex_active_thread_id'), path)
+        assert_kind_of(Integer, record.fetch('codex_binding_revision'), path)
+        assert_operator(record.fetch('codex_binding_revision'), :>, 0, path)
+      elsif !record['schema'].eql?(1)
+        flunk "unclassified runtime authority schema in #{path}: #{record['schema'].inspect}"
+      elsif record['state'] == 'ready'
         runner.send(:validate_runtime_authority!, record, ['site', 'example'], path, contents.bytesize)
-      else
-        assert_raises(VpsfreeDevWorkspaceMigration::Error, path) do
-          runner.send(:validate_runtime_authority!, record, ['site', 'example'], path, contents.bytesize)
-        end
+        next
+      elsif record['state'] != 'creating'
+        flunk "unclassified runtime authority state in #{path}: #{record['state'].inspect}"
+      end
+      assert_raises(VpsfreeDevWorkspaceMigration::Error, path) do
+        runner.send(:validate_runtime_authority!, record, ['site', 'example'], path, contents.bytesize)
       end
     end
     manifest.fetch('invalid').each do |name|

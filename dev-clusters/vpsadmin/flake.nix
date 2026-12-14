@@ -2,7 +2,7 @@
   description = "Workspace-local vpsAdmin development clusters";
 
   inputs = {
-    vpsadmin.url = "github:vpsfreecz/vpsadmin/5c76e3290481b297dcd0baa76d246133f0353d8f";
+    vpsadmin.url = "github:vpsfreecz/vpsadmin/a2c7a56fdefe35cee716f757d49258659380b62d";
     vpsadminos.url = "github:vpsfreecz/vpsadminos/staging";
     vpsadminWebui = {
       url = "github:vpsfreecz/vpsadmin-webui/534caa83a5f97d2b40b4a126886649b14dc9e8d3";

@@ -2,12 +2,12 @@
   description = "vpsFree.cz extensions for reusable development workspaces";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
-    dev-workspace.url = "github:aither64/dev-workspace/832d9f1a6a21337dd44063ddf39f7a88cfc95450";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+    dev-workspace.url = "github:aither64/dev-workspace/f52e2d03b470f34c3cc0ce4e61b8c4b5b35d6fa0";
     kb-runtime.url = "github:vpsfreecz/vpsfree-kb-contracts/ce2c8cd9358c3636e5d39343e595df813a0b197f";
-    devcluster-vpsadminos.url = "github:vpsfreecz/vpsadminos/15802517e2d92dda4ddc07ebac3d1d7ea087b430";
+    devcluster-vpsadminos.url = "github:vpsfreecz/vpsadminos/ecec859f124a3ceb6df0eced42f7d9993f5a54d5";
     devcluster-vpsadmin = {
-      url = "github:vpsfreecz/vpsadmin/5c76e3290481b297dcd0baa76d246133f0353d8f";
+      url = "github:vpsfreecz/vpsadmin/a2c7a56fdefe35cee716f757d49258659380b62d";
       inputs.vpsadminos.follows = "devcluster-vpsadminos";
     };
     devcluster-vpsadminWebui = {
