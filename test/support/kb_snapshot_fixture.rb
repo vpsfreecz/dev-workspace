@@ -74,7 +74,7 @@ module KbSnapshotFixture
       process = KbRuntime::ProcessIdentity.read(pid)
       raise 'synthetic runner tuple differs' unless KbRuntime::ProcessIdentity.runner_matches?(process, record)
       state.write(state.path("launch-#{run_id}.json"), record)
-      state.write(state.path("processes-#{run_id}.json"), record.slice('instance_id', 'run_id', 'artifact_id', 'artifact_sha256').merge('runner' => process, 'children' => [], 'complete' => false))
+      state.write(state.path("processes-#{run_id}.json"), record.slice('instance_id', 'run_id', 'artifact_id', 'artifact_sha256').merge('schema' => 1, 'runner' => process, 'children' => [], 'complete' => false))
       state.write(state.path('phase.json'), { 'schema' => 1, 'phase' => 'ready', 'run_id' => run_id })
       state.write(state.path("ready-#{run_id}.json"), record.slice('instance_id', 'run_id', 'artifact_id', 'artifact_sha256').merge('schema' => 1))
       state.write(state.path('accounts.json'), { 'users' => [] })

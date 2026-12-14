@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     dev-workspace.url = "github:aither64/dev-workspace/f52e2d03b470f34c3cc0ce4e61b8c4b5b35d6fa0";
-    kb-runtime.url = "github:vpsfreecz/vpsfree-kb-contracts/ce2c8cd9358c3636e5d39343e595df813a0b197f";
+    kb-runtime.url = "github:vpsfreecz/vpsfree-kb-contracts/e0b6bed521da0fef4c499ef431bada9a9c2b6b4b";
     devcluster-vpsadminos.url = "github:vpsfreecz/vpsadminos/ecec859f124a3ceb6df0eced42f7d9993f5a54d5";
     devcluster-vpsadmin = {
       url = "github:vpsfreecz/vpsadmin/a2c7a56fdefe35cee716f757d49258659380b62d";
