@@ -3,7 +3,7 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
-    dev-workspace.url = "github:aither64/dev-workspace/f52e2d03b470f34c3cc0ce4e61b8c4b5b35d6fa0";
+    dev-workspace.url = "github:aither64/dev-workspace/933d6dd81b34fcce428bbbefbb98676df8a223ed";
     kb-runtime.url = "github:vpsfreecz/vpsfree-kb-contracts/e0b6bed521da0fef4c499ef431bada9a9c2b6b4b";
     devcluster-vpsadminos.url = "github:vpsfreecz/vpsadminos/ecec859f124a3ceb6df0eced42f7d9993f5a54d5";
     devcluster-vpsadmin = {

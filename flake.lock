@@ -35,17 +35,17 @@
     "codex-web": {
       "flake": false,
       "locked": {
-        "lastModified": 1797250465,
-        "narHash": "sha256-ncnATNZQl54ZPoslyofZG/zcoiztJVnAQ5bvUx6pBFI=",
+        "lastModified": 1797359847,
+        "narHash": "sha256-OdzuX/aDD1GCFTS/ikeVqbczeQbUOxnjWr4hxSYeYA4=",
         "owner": "aither64",
         "repo": "codex-web",
-        "rev": "aac93d0a3eaaa08b8fde5c9ecb8c051f53d238d2",
+        "rev": "ce42c501ad6ac5736a17dc2416166840ead115ad",
         "type": "github"
       },
       "original": {
         "owner": "aither64",
         "repo": "codex-web",
-        "rev": "aac93d0a3eaaa08b8fde5c9ecb8c051f53d238d2",
+        "rev": "ce42c501ad6ac5736a17dc2416166840ead115ad",
         "type": "github"
       }
     },
@@ -57,17 +57,17 @@
         "pi": "pi"
       },
       "locked": {
-        "lastModified": 1797262386,
-        "narHash": "sha256-uA2WbRfHqxrmbGu91MXafXWloYWFwMBgKRDnCMfrH3A=",
+        "lastModified": 1797449069,
+        "narHash": "sha256-KGtXZWbyN9WOhXhOkQrMRa+GC2mSYoRVw+85yvK//rg=",
         "owner": "aither64",
         "repo": "dev-workspace",
-        "rev": "f52e2d03b470f34c3cc0ce4e61b8c4b5b35d6fa0",
+        "rev": "933d6dd81b34fcce428bbbefbb98676df8a223ed",
         "type": "github"
       },
       "original": {
         "owner": "aither64",
         "repo": "dev-workspace",
-        "rev": "f52e2d03b470f34c3cc0ce4e61b8c4b5b35d6fa0",
+        "rev": "933d6dd81b34fcce428bbbefbb98676df8a223ed",
         "type": "github"
       }
     },
