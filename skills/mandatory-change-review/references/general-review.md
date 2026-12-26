@@ -74,6 +74,12 @@ Use these vpsAdmin-specific commit red flags:
   and regression coverage for unexpected input, missing or conflicting state,
   rollback/error paths, authorization failures, mixed-version flows, and
   repeated or partially completed operations.
+- Use the suite's or runner's bounded defaults for ordinary test work. Do not
+  shorten timeouts just to fail faster: under contention, short deadlines can
+  cut off healthy setup or cleanup. Keep deadlines that test a timing or
+  protocol contract or enforce a concrete safety limit. Explain any override
+  nearby and account for expected contention. In review, flag unjustified
+  overrides, including equivalent limits imposed by wrappers.
 - For tests transferring containers, VPS datasets, backups, or replacement
   datasets, require a known file and contents or equivalent checksum before and
   after the transfer. Metadata-only assertions are insufficient.
