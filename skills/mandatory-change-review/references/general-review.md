@@ -99,11 +99,20 @@ and any exception:
 1. Can the intended reader reach the explanation from the README or index, and
    does the README stay an entry point for purpose, basic start and grouped
    links, with any prerequisite or warning needed to start safely?
-2. Does each changed passage have the right audience, owner and home:
-   reference, how-to, reusable operations, supported upgrade, or individual
-   execution? Keep consequential rationale and lasting constraints with their
-   owning project. Distinguish application transaction rollback from operations
-   that revert deployed software.
+2. Does each changed passage have the right audience, owner, home and depth for
+   its reader's task and next decision: reference, how-to, reusable operations,
+   supported upgrade, or individual execution? Keep overviews lean, fuller
+   supported behavior in discoverable curated reference, and implementation
+   mechanisms and test rationale with code and tests. Do command manuals remain
+   useful on their own offline, with needed syntax, options, behavior, examples
+   and safety constraints rather than only links? Allow short necessary overlap,
+   kept consistent, without a catch-all, page quota or universal layout migration.
+   When moving detail, preserve the behavior and safety guidance each surface's
+   reader still needs. Do not require users to read source to learn supported
+   behavior. Keep consequential rationale and lasting constraints with their
+   owning project.
+   Distinguish application transaction rollback from operations that revert
+   deployed software.
 3. Would current reference remain useful after the initiative finishes, without
    branch status or private session context? Temporary branch state and one
    rollout's checklists belong in session or locally permitted execution
